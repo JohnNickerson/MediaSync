@@ -287,18 +287,21 @@ namespace AssimilationSoftware.MediaSync.Core
 
             #region Determine State
             // Pre-process the indexes to ensure the loop doesn't have to.
-            var comparisons = new Dictionary<string, ReplicaComparison>();
+            var comparisons = new Dictionary<string, ReplicaComparison>(StringComparer.OrdinalIgnoreCase);
             foreach (var dex in _repository.GetIndexesByLibraryId(replica.LibraryId))
             {
                 foreach (var file in _repository.GetFilesByIndex(dex))
                 {
-                    var path = file.RelativePath.ToLower();
+                    var path = file.RelativePath;
                     if (!comparisons.ContainsKey(path))
                     {
-                        comparisons[path] = new ReplicaComparison { Hash = file.ContentsHash, Count = 0 };
+                        comparisons[path] = new ReplicaComparison { Hash = file.ContentsHash, Count = 0, AllSame = true };
                         if (_stopSync) return actionsCount;
                     }
-                    comparisons[path].AllSame = comparisons[path].Hash == file.ContentsHash;
+                    else
+                    {
+                        comparisons[path].AllSame &= comparisons[path].Hash == file.ContentsHash;
+                    }
                     comparisons[path].Count++;
                 }
             }
@@ -322,11 +325,11 @@ namespace AssimilationSoftware.MediaSync.Core
             }
 
             var primaryIndexFiles = _repository.GetFilesByIndex(primaryIndex)
-                .ToDictionary(p => p.RelativePath);
+                .ToDictionary(p => p.RelativePath, StringComparer.OrdinalIgnoreCase);
             var replicaCount = _repository.ListReplicas(r => r.LibraryId == library.ID).Count();
             foreach (var mf in primaryIndexFiles.Values)
             {
-                var path = mf.RelativePath.ToLower();
+                var path = mf.RelativePath;
                 if (mf.State == FileSyncState.Expiring)
                 {
                     if (mf is FolderHeader && primaryIndexFiles.Values.Any(f => f.State != FileSyncState.Expiring && f.RelativePath.StartsWith(mf.RelativePath)))
@@ -355,33 +358,33 @@ namespace AssimilationSoftware.MediaSync.Core
             // 2. Determine the necessary action for each file.
 
             #region Plan actions
-            var allHashes = new Dictionary<string, LocalFileHashSet>();
+            var allHashes = new Dictionary<string, LocalFileHashSet>(StringComparer.OrdinalIgnoreCase);
             var localIndexFiles = _repository.ListFileSystemEntries(f => f.IndexId == localIndex.ID).ToArray();
             // Merge the local index, the primary index and the local file system.
             foreach (var f in localIndexFiles)
             {
-                if (allHashes.ContainsKey(f.RelativePath.ToLower()))
+                if (allHashes.ContainsKey(f.RelativePath))
                 {
-                    allHashes[f.RelativePath.ToLower()].LocalIndexHeader = f;
-                    allHashes[f.RelativePath.ToLower()].LocalIndexHash = f.ContentsHash + (f is FolderHeader);
+                    allHashes[f.RelativePath].LocalIndexHeader = f;
+                    allHashes[f.RelativePath].LocalIndexHash = f.ContentsHash + (f is FolderHeader);
                 }
                 else
                 {
-                    allHashes[f.RelativePath.ToLower()] = new LocalFileHashSet { LocalIndexHeader = f, LocalIndexHash = f.ContentsHash + (f is FolderHeader) };
+                    allHashes[f.RelativePath] = new LocalFileHashSet { LocalIndexHeader = f, LocalIndexHash = f.ContentsHash + (f is FolderHeader) };
                 }
                 if (_stopSync) return actionsCount;
             }
 
             foreach (var f in _repository.GetFilesByIndex(primaryIndex))
             {
-                if (allHashes.ContainsKey(f.RelativePath.ToLower()))
+                if (allHashes.ContainsKey(f.RelativePath))
                 {
-                    allHashes[f.RelativePath.ToLower()].PrimaryHeader = f;
-                    allHashes[f.RelativePath.ToLower()].PrimaryHash = f.ContentsHash + (f is FolderHeader);
+                    allHashes[f.RelativePath].PrimaryHeader = f;
+                    allHashes[f.RelativePath].PrimaryHash = f.ContentsHash + (f is FolderHeader);
                 }
                 else
                 {
-                    allHashes[f.RelativePath.ToLower()] = new LocalFileHashSet
+                    allHashes[f.RelativePath] = new LocalFileHashSet
                     { PrimaryHeader = f, PrimaryHash = f.ContentsHash + (f is FolderHeader) };
                 }
 
@@ -394,21 +397,21 @@ namespace AssimilationSoftware.MediaSync.Core
                 if (hed == null)
                 {
                     // Assume a file access exception. Skip this file by removing it and hope for better luck next run.
-                    if (allHashes.ContainsKey(f.ToLower()))
+                    if (allHashes.ContainsKey(f))
                     {
-                        allHashes.Remove(f.ToLower());
+                        allHashes.Remove(f);
                     }
 
                     Trace.WriteLine($"Skipping locked file: {f}");
                 }
-                else if (allHashes.ContainsKey(f.ToLower()))
+                else if (allHashes.ContainsKey(f))
                 {
-                    allHashes[f.ToLower()].LocalFileHeader = hed;
-                    allHashes[f.ToLower()].LocalFileHash = hed.ContentsHash + (hed is FolderHeader);
+                    allHashes[f].LocalFileHeader = hed;
+                    allHashes[f].LocalFileHash = hed.ContentsHash + (hed is FolderHeader);
                 }
                 else
                 {
-                    allHashes[f.ToLower()] = new LocalFileHashSet
+                    allHashes[f] = new LocalFileHashSet
                     {
                         LocalFileHeader = hed,
                         LocalFileHash = hed.ContentsHash + (hed is FolderHeader)
@@ -722,7 +725,7 @@ namespace AssimilationSoftware.MediaSync.Core
                 #endregion
 
                 #region 3.2. Regenerate the local index.
-                var oldIndex = _repository.ListFileSystemEntries(f => f.IndexId == localIndex.ID).ToDictionary(entry => entry.RelativePath);
+                var oldIndex = _repository.ListFileSystemEntries(f => f.IndexId == localIndex.ID).ToDictionary(entry => entry.RelativePath, StringComparer.OrdinalIgnoreCase);
                 foreach (var f in oldIndex)
                 {
                     // Remove deleted items from index.
@@ -774,13 +777,13 @@ namespace AssimilationSoftware.MediaSync.Core
 
                 #region 3.3 Clean up the primary index and shared folder.
                 // Pre-examine the indexes, for efficiency.
-                comparisons = new Dictionary<string, ReplicaComparison>();
+                comparisons = new Dictionary<string, ReplicaComparison>(StringComparer.OrdinalIgnoreCase);
                 foreach (var dex in _repository.GetIndexesByLibraryId(replica.LibraryId))
                 {
                     // Bug: A new file just added to the local index is not showing up here.
                     foreach (var file in _repository.GetFilesByIndex(dex))
                     {
-                        var path = file.RelativePath.ToLower();
+                        var path = file.RelativePath;
                         if (!comparisons.ContainsKey(path))
                         {
                             comparisons[path] = new ReplicaComparison
@@ -791,8 +794,11 @@ namespace AssimilationSoftware.MediaSync.Core
                                 AllHashes = new List<string>()
                             };
                         }
+                        else
+                        {
+                            comparisons[path].AllSame &= comparisons[path].Hash == file.ContentsHash;
+                        }
                         comparisons[path].Count++;
-                        comparisons[path].AllSame = comparisons[path].Hash == file.ContentsHash;
                         comparisons[path].AllHashes.Add(file.ContentsHash);
                         if (_stopSync)
                         {
@@ -803,7 +809,7 @@ namespace AssimilationSoftware.MediaSync.Core
 
                 foreach (var mf in _repository.GetFilesByIndex(primaryIndex).ToArray())
                 {
-                    var key = mf.RelativePath.ToLower();
+                    var key = mf.RelativePath;
                     var shareFileHead = _fileManager.TryCreateFileHeader(sharedPath, mf.RelativePath); // Returns null if not found.
                     try
                     {
@@ -850,7 +856,7 @@ namespace AssimilationSoftware.MediaSync.Core
                     }
                 }
                 primaryIndexFiles = _repository.ListFileSystemEntries(f => f.IndexId == primaryIndex.ID)
-                    .ToDictionary(p => p.RelativePath);
+                    .ToDictionary(p => p.RelativePath, StringComparer.OrdinalIgnoreCase);
                 // Clean up shared storage. We already looked for primary/shared mismatches.
                 var shareCleanMeta = from s in _fileManager.ListLocalFiles(sharedPath)
                                      where File.Exists(Path.Combine(sharedPath, s)) && (

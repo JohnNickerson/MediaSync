@@ -15,7 +15,7 @@
     </Reference>
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="MSTest" Version="3.9.3" />
+    <PackageReference Include="MSTest" Version="4.5.3" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Core\Core.csproj" />
